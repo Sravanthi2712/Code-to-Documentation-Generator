@@ -401,7 +401,7 @@ def build_rag_index_from_files(file_contents: dict, repo_path: str = None):
                     with _w.catch_warnings():
                         _w.simplefilter("ignore", SyntaxWarning)
                         tree = ast.parse(content)
-                    lines = content.split('\n')
+                    lines = content.splitlines()
                     
                     for node in ast.walk(tree):
                         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -439,7 +439,7 @@ def build_rag_index_from_files(file_contents: dict, repo_path: str = None):
                         'name': os.path.basename(file_path),
                         'text': content[:2000],
                         'start_line': 1,
-                        'end_line': len(content.split('\n'))
+                        'end_line': len(content.splitlines())
                     })
             else:
                 # Non-Python: add file as single chunk for now
@@ -447,7 +447,7 @@ def build_rag_index_from_files(file_contents: dict, repo_path: str = None):
                     'name': os.path.basename(file_path),
                     'text': content[:2000],
                     'start_line': 1,
-                    'end_line': len(content.split('\n'))
+                    'end_line': len(content.splitlines())
                 })
             
             parsed_codebase['files'][file_path] = file_data
@@ -639,7 +639,7 @@ async def analyze_repository_structure(repo_path: str, context: str, doc_style: 
             except:
                 continue
         
-        total_lines = sum(len(content.split('\n')) for content in file_contents.values())
+        total_lines = sum(len(content.splitlines()) for content in file_contents.values())
         total_chars = sum(len(content) for content in file_contents.values())
         print(f"✅ Processed {len(file_contents)} files successfully")
         print(f"   Total lines: {total_lines:,}")
@@ -826,7 +826,7 @@ def enhance_code_snippet(code_snippet: str) -> str:
     Enhance code snippets to make them more analyzable
     Wraps loose code in functions/classes for better analysis
     """
-    lines = code_snippet.strip().split('\n')
+    lines = code_snippet.strip().splitlines()
     
     # Check if it's already well-structured (has functions/classes)
     try:
@@ -927,7 +927,7 @@ def enhance_code_snippet(code_snippet: str) -> str:
     Enhance code snippets to make them more analyzable
     Wraps loose code in functions/classes for better analysis
     """
-    lines = code_snippet.strip().split('\n')
+    lines = code_snippet.strip().splitlines()
     
     # Check if it's already well-structured (has functions/classes)
     try:
@@ -1284,6 +1284,10 @@ def generate_styled_documentation(file_contents: dict, context: str, doc_style: 
             
             # Build style-specific prompts
             if doc_style == 'technical_comprehensive':
+                total_lines = sum(
+                    len(c.splitlines())
+                    for c in file_contents.values()
+                )
                 prompt = f"""You are writing technical reference documentation for the repository below.
 
 CRITICAL ANTI-HALLUCINATION RULES - YOU MUST FOLLOW THESE:
@@ -1301,7 +1305,9 @@ FILES IN THIS REPOSITORY (the ONLY files that exist):
 
 Context: {context or 'Technical documentation'}
 {rag_context_section}
-Repository: {os.path.basename(repo_path) if repo_path else 'repository'} ({len(file_contents)} files, {sum(len(c.split('\\n')) for c in file_contents.values())} lines)
+
+
+Repository: {os.path.basename(repo_path) if repo_path else 'repository'} ({len(file_contents)} files, {total_lines} lines)
 
 SOURCE CODE TO DOCUMENT (document ONLY what appears here):
 {combined_content[:18000]}
@@ -1701,7 +1707,9 @@ FILES IN THIS REPOSITORY (the ONLY files that exist):
 
 Context: {context or 'Technical documentation'}
 
-Repository: {os.path.basename(repo_path) if repo_path else 'repository'} ({len(file_contents)} files, {sum(len(c.split('\\n')) for c in file_contents.values())} lines)
+total_lines = sum(len(c.splitlines()) for c in file_contents.values())
+
+Repository: {os.path.basename(repo_path) if repo_path else 'repository'} ({len(file_contents)} files, {total_lines} lines)
 
 SOURCE CODE TO DOCUMENT:
 {combined_content[:18000]}
@@ -2220,100 +2228,57 @@ def _generate_tautological_description(name: str, signature: str, element_type: 
     return desc
 
 
-def generate_basic_repository_analysis(file_contents: dict, context: str, doc_style: str, repo_path: str):
-    """Fallback basic repository analysis with tautological descriptions"""
-    
-    # Analyze the files
-    total_lines = sum(len(content.split('\n')) for content in file_contents.values())
-    functions = []
-    classes = []
-    imports = []
-    
-    for file_path, content in file_contents.items():
-        # Use AST for robust parsing (handles indentation, async, decorators)
-        if file_path.endswith('.py'):
-            try:
-                import ast
-                import warnings as _w
-                with _w.catch_warnings():
-                    _w.simplefilter("ignore", SyntaxWarning)
-                    tree = ast.parse(content)
-                
-                for node in ast.walk(tree):
-                    if isinstance(node, ast.FunctionDef):
-                        # Get function signature
-                        args = [arg.arg for arg in node.args.args]
-                        sig = f"def {node.name}({', '.join(args)})"
-                        functions.append(f"{file_path}: {sig}")
-                    elif isinstance(node, ast.AsyncFunctionDef):
-                        # Handle async functions too
-                        args = [arg.arg for arg in node.args.args]
-                        sig = f"async def {node.name}({', '.join(args)})"
-                        functions.append(f"{file_path}: {sig}")
-                    elif isinstance(node, ast.ClassDef):
-                        bases = [b.id if isinstance(b, ast.Name) else str(b) for b in node.bases[:3]]
-                        bases_str = f"({', '.join(bases)})" if bases else ""
-                        classes.append(f"{file_path}: class {node.name}{bases_str}")
-                    elif isinstance(node, ast.Import):
-                        for alias in node.names:
-                            imports.append(f"import {alias.name}")
-                    elif isinstance(node, ast.ImportFrom):
-                        module = node.module or ''
-                        for alias in node.names:
-                            imports.append(f"from {module} import {alias.name}")
-            except SyntaxError:
-                # Fall back to line-based detection if AST fails
-                for line in content.split('\n'):
-                    stripped = line.strip()
-                    if 'def ' in stripped and '(' in stripped:
-                        functions.append(f"{file_path}: {stripped.split('#')[0].strip()}")
-                    elif stripped.startswith('class ') and ':' in stripped:
-                        classes.append(f"{file_path}: {stripped.split('#')[0].strip()}")
-                    elif stripped.startswith(('import ', 'from ')):
-                        imports.append(stripped)
-        else:
-            # Non-Python files: basic line scanning
-            for line in content.split('\n'):
-                stripped = line.strip()
-                if stripped.startswith(('function ', 'def ', 'public ', 'private ', 'func ')):
-                    functions.append(f"{file_path}: {stripped[:80]}")
-                elif stripped.startswith(('class ', 'interface ', 'struct ', 'type ')):
-                    classes.append(f"{file_path}: {stripped[:80]}")
-    
     if doc_style == "google":
         # Generate detailed function documentation with tautological descriptions
         func_docs = []
-        for func in functions[:10]:  # Document up to 10 functions
+        for func in functions[:10]:
             file_path_part, sig = func.split(': ', 1) if ': ' in func else ('', func)
-            # Extract function name from signature
+
             if '(' in sig:
                 func_name = sig.split('(')[0].replace('def ', '').replace('async def ', '').strip()
             else:
                 func_name = sig.replace('def ', '').replace('async def ', '').strip()
-            
+
             description = _generate_tautological_description(func_name, sig, "function")
+
             func_docs.append(f"""### `{sig}`
 
 **Description:** {description}
 
 **Location:** `{file_path_part}`
 """)
-        
+
         # Generate detailed class documentation
         class_docs = []
-        for cls in classes[:10]:  # Document up to 10 classes
+        for cls in classes[:10]:
             file_path_part, sig = cls.split(': ', 1) if ': ' in cls else ('', cls)
-            # Extract class name from signature
+
             class_name = sig.replace('class ', '').split('(')[0].split(':')[0].strip()
-            
+
             description = _generate_tautological_description(class_name, sig, "class")
+
             class_docs.append(f"""### `{sig}`
 
 **Description:** {description}
 
 **Location:** `{file_path_part}`
 """)
-        
+
+        # ADD THESE LINES
+        file_structure_text = "\n".join(
+            f"- `{file_path}` - Source file containing implementation code"
+            for file_path in file_contents.keys()
+        )
+
+        functions_text = "\n".join(func_docs) if func_docs else "No functions documented."
+
+        classes_extra_text = "\n".join(class_docs[1:]) if len(class_docs) > 1 else ""
+
+        dependencies_text = "\n".join(
+            f"- `{imp}` - External module dependency"
+            for imp in list(set(imports))[:15]
+        )
+
         return f"""# Repository Documentation (Google Style)
 
 ## Overview
@@ -2337,26 +2302,26 @@ This documentation provides detailed information about the repository structure,
 
 The repository is organized with the following file structure:
 
-{chr(10).join(f"- `{file_path}` - Source file containing implementation code" for file_path in file_contents.keys())}
+{file_structure_text}
 
 ## Functions
 
 This section documents the main functions available in the codebase.
 
-{chr(10).join(func_docs) if func_docs else "No functions documented."}
+{functions_text}
 
 ## Classes
 
 This section documents the classes defined in the codebase.
 
 {class_docs[0] if class_docs else "No classes documented."}
-{chr(10).join(class_docs[1:]) if len(class_docs) > 1 else ""}
+{classes_extra_text}
 
 ## Dependencies
 
 The following external dependencies are used by this project:
 
-{chr(10).join(f"- `{imp}` - External module dependency" for imp in list(set(imports))[:15])}
+{dependencies_text}
 
 ## Usage
 
@@ -2379,6 +2344,25 @@ from {os.path.basename(repo_path).replace('-', '_')} import main_module
         # Generate dynamic component names for diagram
         top_classes = [cls.split(': ', 1)[1].split()[0] if ': ' in cls else cls.split()[0] for cls in classes[:4]]
         top_functions = [func.split(': ', 1)[1].split('(')[0] if ': ' in func and '(' in func else 'process' for func in functions[:3]]
+        
+        entry_points_text = "\n".join(
+            f"""**{i+1}. {func.split(': ', 1)[1] if ': ' in func else func}**
+   - Location: `{func.split(': ')[0] if ': ' in func else 'main module'}`
+   - Purpose: Main execution function
+"""
+            for i, func in enumerate(entry_points[:3])
+        )
+
+        key_classes_text = "\n".join(
+            f"""### {cls.split(': ', 1)[1] if ': ' in cls else cls}
+- **Purpose:** Main component class
+- **Usage:** `instance = ClassName(params)`
+"""
+            for cls in classes[:3]
+        )
+
+        module_name = list(file_contents.keys())[0].replace('.py', '').replace('/', '.').replace('\\\\', '.')
+
         
         return f"""# {os.path.basename(repo_path)} - User Guide & Instruction Manual
 
@@ -2470,16 +2454,13 @@ python setup.py install
 
 The following are the main entry points to use this code:
 
-{chr(10).join(f'''**{i+1}. {func.split(': ', 1)[1] if ': ' in func else func}**
-   - Location: `{func.split(': ')[0] if ': ' in func else 'main module'}`
-   - Purpose: Main execution function
-''' for i, func in enumerate(entry_points[:3]))}
+{entry_points_text}
 
 ### Basic Usage Example
 
 ```python
 # Example 1: Basic usage
-from {list(file_contents.keys())[0].replace('.py', '').replace('/', '.').replace('\\', '.')} import *
+from {module_name} import *
 
 # Initialize the main component
 result = main_function()
@@ -2490,7 +2471,7 @@ print(result)
 
 ```python
 # Example 2: With custom options
-from {list(file_contents.keys())[0].replace('.py', '').replace('/', '.').replace('\\', '.')} import *
+from {module_name} import *
 
 # Configure options
 options = {{
@@ -2551,11 +2532,7 @@ The code may generate:
 
 ## Key Classes
 
-{chr(10).join(f'''### {cls.split(': ', 1)[1] if ': ' in cls else cls}
-- **Purpose:** Main component class
-- **Usage:** `instance = ClassName(params)`
-''' for cls in classes[:3])}
-
+{key_classes_text}
 ---
 
 ## Examples Gallery
@@ -2677,6 +2654,27 @@ See class implementation for available methods.
 
 Location: `{file_path_part}`
 """)
+        numpy_file_structure = "\n".join(
+            f"* `{file_path}` - Implementation source file"
+            for file_path in file_contents.keys()
+        )
+
+        numpy_functions_text = (
+            "\n".join(func_docs)
+            if func_docs
+            else "No functions documented."
+        )
+
+        numpy_classes_text = (
+            "\n".join(class_docs)
+            if class_docs
+            else "No classes documented."
+        )
+
+        numpy_dependencies_text = "\n".join(
+            f"* `{imp}`"
+            for imp in list(set(imports))[:15]
+        )
         
         return f"""# Repository Documentation (NumPy Style)
 
@@ -2709,24 +2707,24 @@ File Structure
 
 The repository contains the following files:
 
-{chr(10).join(f"* `{file_path}` - Implementation source file" for file_path in file_contents.keys())}
+{numpy_file_structure}
 
 Functions
 =========
 
-{chr(10).join(func_docs) if func_docs else "No functions documented."}
+{numpy_functions_text}
 
 Classes
 =======
 
-{chr(10).join(class_docs) if class_docs else "No classes documented."}
+{numpy_classes_text}
 
 Dependencies
 ============
 
 The following external packages are required:
 
-{chr(10).join(f"* `{imp}`" for imp in list(set(imports))[:15])}
+{numpy_dependencies_text}
 
 Notes
 -----
@@ -2767,6 +2765,28 @@ and class naming conventions.
 **File:** `{file_path_part}`
 """)
         
+        default_file_structure = "\n".join(
+            f"- **`{file_path}`** - Source implementation file"
+            for file_path in file_contents.keys()
+        )
+
+        default_functions_text = (
+            "\n".join(func_docs)
+            if func_docs
+            else "No functions found in the codebase."
+        )
+
+        default_classes_text = (
+            "\n".join(class_docs)
+            if class_docs
+            else "No classes found in the codebase."
+        )
+
+        default_dependencies_text = "\n".join(
+            f"- **`{imp}`** - External dependency"
+            for imp in list(set(imports))[:20]
+        )
+
         return f"""# Repository Documentation
 
 ## Overview
@@ -2790,25 +2810,25 @@ This documentation provides a comprehensive overview of the repository structure
 
 The repository is organized as follows:
 
-{chr(10).join(f"- **`{file_path}`** - Source implementation file" for file_path in file_contents.keys())}
+{default_file_structure}
 
 ## Functions
 
 The following functions are implemented in this repository:
 
-{chr(10).join(func_docs) if func_docs else "No functions found in the codebase."}
+{default_functions_text}
 
 ## Classes
 
 The following classes are defined in this repository:
 
-{chr(10).join(class_docs) if class_docs else "No classes found in the codebase."}
+{default_classes_text}
 
 ## Dependencies
 
 This project depends on the following modules:
 
-{chr(10).join(f"- **`{imp}`** - External dependency" for imp in list(set(imports))[:20])}
+{default_dependencies_text}
 
 ## Getting Started
 
@@ -3739,7 +3759,7 @@ async def generate_docs(
                             
                             # Basic content checks
                             word_count = len(result.split())
-                            line_count = len(result.split('\n'))
+                            line_count = len(result.splitlines())
                             has_headings = bool(re.search(r'^#{1,6} ', result, re.MULTILINE))
                             has_code_blocks = '```' in result
                             

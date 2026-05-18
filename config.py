@@ -44,7 +44,7 @@ API_PORT = 8000
 
 # Gemini API Configuration
 # Get your API key from: https://makersuite.google.com/app/apikey
-GEMINI_API_KEY = "AIzaSyBGruIU2RcasZg24LMqPZeMu_u-8BKruSQ"  # Replace with your actual API key
+GEMINI_API_KEY = "AIzaSyD2i6Za-nuj2lbtmR0DuCkZRYMgNwnXvrU"  # Replace with your actual API key
 GEMINI_MODEL = "models/gemini-2.5-flash"  # Using latest stable flash model
 GEMINI_TEMPERATURE = 0.4  # Slightly higher for more natural/human-like output
 GEMINI_MAX_TOKENS = 25000  # Good balance of detail and speed
